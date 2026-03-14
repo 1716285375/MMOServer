@@ -3,7 +3,7 @@
 set -euo pipefail
 
 CONTAINER_NAME="${CONTAINER_NAME:-mmo-redis}"
-REDIS_IMAGE="${REDIS_IMAGE:-redis:7.2-alpine}"
+REDIS_IMAGE="${REDIS_IMAGE:-redis@sha256:5f8bafd0669a697ee564ad825c2a63e6b60b0a67c02b0089f8a250051ab6fe85}"
 REDIS_PORT="${REDIS_PORT:-6379}"
 
 start_container() {
