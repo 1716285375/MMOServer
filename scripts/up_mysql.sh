@@ -26,6 +26,18 @@ detect_default_auth_plugin() {
         "SELECT @@default_authentication_plugin;" 2>/dev/null | tail -n 1
 }
 
+wait_for_mysql_sql() {
+    for _ in $(seq 1 60); do
+        current_auth="$(detect_default_auth_plugin || true)"
+        if [[ -n "${current_auth}" ]]; then
+            printf '%s\n' "${current_auth}"
+            return 0
+        fi
+        sleep 2
+    done
+    return 1
+}
+
 if docker ps -a --format '{{.Names}}' | grep -qx "${CONTAINER_NAME}"; then
     docker start "${CONTAINER_NAME}" >/dev/null
 else
@@ -33,25 +45,34 @@ else
 fi
 
 echo "waiting for mysql..."
-for _ in $(seq 1 60); do
-    if docker exec "${CONTAINER_NAME}" mysqladmin ping -proot --silent >/dev/null 2>&1; then
-        current_auth="$(detect_default_auth_plugin || true)"
-        if [[ "${current_auth}" != "${MYSQL_DEFAULT_AUTH_PLUGIN}" ]]; then
-            echo "recreating ${CONTAINER_NAME} with ${MYSQL_DEFAULT_AUTH_PLUGIN}"
-            docker rm -f "${CONTAINER_NAME}" >/dev/null
-            start_container
-            continue
-        fi
+recreated_for_auth_mismatch=0
 
-        docker exec "${CONTAINER_NAME}" mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" -e \
-            "CREATE USER IF NOT EXISTS '${MYSQL_APP_USER}'@'%' IDENTIFIED WITH ${MYSQL_DEFAULT_AUTH_PLUGIN} BY '${MYSQL_APP_PASSWORD}';
-             ALTER USER '${MYSQL_APP_USER}'@'%' IDENTIFIED WITH ${MYSQL_DEFAULT_AUTH_PLUGIN} BY '${MYSQL_APP_PASSWORD}';
-             GRANT ALL PRIVILEGES ON *.* TO '${MYSQL_APP_USER}'@'%';
-             FLUSH PRIVILEGES;" >/dev/null
-        echo "mysql ready on port ${MYSQL_PORT}"
-        exit 0
+while true; do
+    current_auth="$(wait_for_mysql_sql || true)"
+    if [[ -z "${current_auth}" ]]; then
+        echo "mysql did not become ready in time" >&2
+        exit 1
     fi
-    sleep 2
+
+    if [[ "${current_auth}" != "${MYSQL_DEFAULT_AUTH_PLUGIN}" ]]; then
+        if [[ "${recreated_for_auth_mismatch}" -eq 1 ]]; then
+            echo "mysql auth plugin mismatch: expected ${MYSQL_DEFAULT_AUTH_PLUGIN}, got ${current_auth}" >&2
+            exit 1
+        fi
+        echo "recreating ${CONTAINER_NAME} with ${MYSQL_DEFAULT_AUTH_PLUGIN}"
+        docker rm -f "${CONTAINER_NAME}" >/dev/null
+        start_container
+        recreated_for_auth_mismatch=1
+        continue
+    fi
+
+    docker exec "${CONTAINER_NAME}" mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" -e \
+        "CREATE USER IF NOT EXISTS '${MYSQL_APP_USER}'@'%' IDENTIFIED WITH ${MYSQL_DEFAULT_AUTH_PLUGIN} BY '${MYSQL_APP_PASSWORD}';
+         ALTER USER '${MYSQL_APP_USER}'@'%' IDENTIFIED WITH ${MYSQL_DEFAULT_AUTH_PLUGIN} BY '${MYSQL_APP_PASSWORD}';
+         GRANT ALL PRIVILEGES ON *.* TO '${MYSQL_APP_USER}'@'%';
+         FLUSH PRIVILEGES;" >/dev/null
+    echo "mysql ready on port ${MYSQL_PORT}"
+    exit 0
 done
 
 echo "mysql did not become ready in time" >&2
