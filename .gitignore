@@ -1,0 +1,9 @@
+build/
+logs/
+bin/
+backup/
+tools/__pycache__/
+proto/__pycache__/
+*.pyc
+CLAUDE.md
+plan.md

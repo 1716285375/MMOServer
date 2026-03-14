@@ -1,0 +1,46 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build curl
+
+      - name: Bootstrap native deps
+        run: ./scripts/bootstrap_native_deps.sh
+
+      - name: Bootstrap protobuf deps
+        run: ./scripts/bootstrap_protobuf_deps.sh
+
+      - name: Start Redis
+        run: ./scripts/up_redis.sh
+
+      - name: Start MySQL
+        run: ./scripts/up_mysql.sh
+
+      - name: Start Kafka
+        run: ./scripts/up_kafka.sh
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Validate Python tooling
+        run: python3 -m py_compile tools/mock_client.py proto/payload_pb2.py
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
